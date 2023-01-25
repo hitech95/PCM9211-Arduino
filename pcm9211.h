@@ -21,6 +21,9 @@
 #define PCM9211_I2CADDR 0x5A
 #define PCM9211_MAX_SYSCLK 24576000
 
+#define PCM9211_FALLING 0x0
+#define PCM9211_RISING 0x1
+
 enum PCM9211_POWER
 {
     PCM9211_POWER_ADC,
@@ -111,27 +114,29 @@ static const unsigned int pcm9211_slrck_ratios[] = {128, 256, 512, 1024, 2048};
 #define PCM9211_NUM_SBCK_RATIOS 5
 #define PCM9211_NUM_SLRCK_RATIOS 5
 
-static const int biphase_rates[] = {
+static const int pcm_biphase_rates[] = {
     0, 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100,
     48000, 64000, 88200, 96000, 128000, 176400, 192000};
 
 class PCM9211
 {
 public:
-    typedef void (*PCM9211CallbackFunction)(uint8_t npcm, uint8_t dtscd);
-    typedef void (*PCM9211FunctionWithSender)(const void *sender, uint8_t npcm, uint8_t dtscd);
+    typedef bool (*PCM9211CallbackFunction)(uint8_t npcm, uint8_t dtscd, uint32_t dirRate);
+    typedef bool (*PCM9211FunctionWithSender)(const void *sender, uint8_t npcm, uint8_t dtscd, uint32_t dirRate);
 
     // Library Functions
     PCM9211(uint8_t addr = PCM9211_I2CADDR, TwoWire *theWire = &Wire,
-            int8_t rst_pin = -1, int8_t irq_pin = -1, void (*isrCB)() = nullptr,
-            int8_t irq_polarity = 0, uint32_t sysclk = PCM9211_MAX_SYSCLK);
+            int16_t rst_pin = -1, int16_t irq_pin = -1, int8_t irq_polarity = PCM9211_FALLING,
+            uint32_t sysclk = PCM9211_MAX_SYSCLK);
     ~PCM9211(void);
 
     bool begin(uint32_t rate, uint8_t format,
                uint8_t mpio_a = PCM9211_MPIOA_GROUP_CLKST_VOUT_XMCK_INT0,
-               uint8_t mpio_b = PCM9211_MPIOB_GROUP_AUXOUT,
+               uint8_t mpio_b = PCM9211_MPIOB_GROUP_AUXIN2,
                uint8_t mpio_c = PCM9211_MPIOC_GROUP_AUXIN1);
 
+    bool isInitialized();
+    bool isIRQAttached();
     bool reset(bool hard = false);
 
     int setIRQ0(uint8_t mode, uint8_t polarity, uint8_t config);
@@ -146,8 +151,11 @@ public:
     int masterClockOut(bool enable, uint8_t divider);
     int secondaryXTIClock(unsigned int rate, unsigned int width);
 
-    bool irq();
-    bool process();
+    void setUpdateHandler(PCM9211CallbackFunction onUpdateFunction);
+    void setUpdateHandler(PCM9211FunctionWithSender onUpdateFunctionWithSender, void *senderPtr = nullptr);
+
+    bool processIRQ();
+    bool processNPCM();
 
     /*
      * Power Management
@@ -247,11 +255,19 @@ private:
     int write8(uint8_t addr, uint8_t data);
     int readArray(uint8_t addr, uint8_t *buffer, size_t length);
 
-private:
-    Adafruit_I2CDevice *i2c_dev = nullptr; ///< Pointer to I2C bus interface
+protected:
+    // I2C Bus interface
+    Adafruit_I2CDevice *i2c_dev = nullptr;
+
+    // GPIOs
+    int16_t _rstPin;  ///< The Arduino pin connected to reset (-1 if unused)
+    int16_t _irq0Pin; ///< The Arduino pin connected to irq (-1 if unused)
+    uint8_t _irq0Polarity;
+
+    // Status
     uint32_t sysclk;
-    void (*isrCB)();
-    bool isInitialized;
+    bool _initialized;
+    bool _irqAttached;
 
     uint8_t _dirFormat;
     uint8_t _adcFormat;
@@ -267,9 +283,14 @@ private:
     uint8_t _mpio_group_b;
     uint8_t _mpio_group_c;
 
-    int8_t _rstPin;  ///< The Arduino pin connected to reset (-1 if unused)
-    int8_t _irq0Pin; ///< The Arduino pin connected to irq (-1 if unused)
-    uint8_t _irq0Polarity;
+private:
+    // C-style callbacks can't use non-static methods,
+    // so we use a static method that receives "this"
+    // as the sender argument: https://wiki.c2.com/?VirtualStaticIdiom
+    static void pcm9211InterruptHandler(const void *sender)
+    {
+        ((PCM9211 *)sender)->processIRQ();
+    }
 
     // Callback stuff
     PCM9211CallbackFunction _onUpdateFunction = nullptr;

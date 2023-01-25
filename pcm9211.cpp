@@ -11,59 +11,12 @@
  */
 #include "pcm9211.h"
 
-// /*
-//  * Task Implementation
-//  */
-// PCM9211::PCM9211(Scheduler *ts,
-//                  uint8_t addr, TwoWire *theWire,
-//                  int8_t rst_pin, int8_t irq_pin, void (*isrCB)(),
-//                  int8_t irq_polarity, uint32_t sysclk) : Task(700 * TASK_MILLISECOND, TASK_ONCE, ts, false)
-// {
-//     i2c_dev = new Adafruit_I2CDevice(addr, theWire);
-
-//     this->sysclk = sysclk;
-//     this->_rstPin = rst_pin;
-//     this->_irq0Pin = irq_pin;
-//     this->_irq0Polarity = irq_polarity;
-//     this->isrCB = isrCB;
-
-//     this->isInitialized = false;
-// }
-
-// /*
-//  * Task Callbacks
-//  */
-// bool PCM9211::Callback()
-// {
-//     Log.infoln(F("Callback PCM9211"));
-
-//     if (_irq0Pin > 0 && !digitalRead(_irq0Pin))
-//     {
-//         this->irq();
-//     }
-
-//     // Return true if something has been done
-//     return this->process();
-// }
-
-// bool PCM9211::OnEnable()
-// {
-//     Log.infoln(F("Initializing PCM9211 ..."));
-//     return this->isInitialized;
-// }
-
-// void PCM9211::OnDisable()
-// {
-//     Log.infoln(F("PCM9211 shutting down!"));
-//     this->reset(false);
-// }
-
 /*
  * PCM9211 Library stuff
  */
 PCM9211::PCM9211(uint8_t addr, TwoWire *theWire,
-                 int8_t rst_pin, int8_t irq_pin, void (*isrCB)(),
-                 int8_t irq_polarity, uint32_t sysclk)
+                 int16_t rst_pin, int16_t irq_pin, int8_t irq_polarity,
+                 uint32_t sysclk)
 {
     i2c_dev = new Adafruit_I2CDevice(addr, theWire);
 
@@ -71,9 +24,11 @@ PCM9211::PCM9211(uint8_t addr, TwoWire *theWire,
     this->_rstPin = rst_pin;
     this->_irq0Pin = irq_pin;
     this->_irq0Polarity = irq_polarity;
-    this->isrCB = isrCB;
 
-    this->isInitialized = false;
+    this->_initialized = false;
+    this->_irqAttached = false;
+
+    Log.error(F("irq_pin constructor (%d)!\n"), irq_pin);
 }
 
 PCM9211::~PCM9211(void)
@@ -99,16 +54,33 @@ bool PCM9211::begin(uint32_t rate, uint8_t format, uint8_t mpio_a, uint8_t mpio_
     }
     Log.info(F("Device found on address %X\n"), i2c_dev->address());
 
-    this->isInitialized = _init(rate, format, mpio_a, mpio_b, mpio_c) == 0;
+    this->_initialized = _init(rate, format, mpio_a, mpio_b, mpio_c) == 0;
 
-    Log.info(F("Device initialized on address %X: %d\n"), i2c_dev->address(), this->isInitialized);
-    return this->isInitialized;
+    Log.info(F("Device initialized on address %X: %d\n"), i2c_dev->address(), this->_initialized);
+    return this->_initialized;
 }
 
 /**
- * @brief Begin the I2C connection
- * @param addr I2C address for the device.
- * @param wire Pointer to Wire instance
+ * @brief Return the initialization status
+ * @return True if the device was successfully initialized, otherwise false.
+ */
+bool PCM9211::isInitialized()
+{
+    return this->_initialized;
+}
+
+/**
+ * @brief Return if a IRQ Pin has been registered to the handler
+ * @return True if the device was successfully initialized, otherwise false.
+ */
+bool PCM9211::isIRQAttached()
+{
+    return this->_irqAttached;
+}
+
+/**
+ * @brief Reset the device
+ * @param hard Use hardware reset or software reset.
  * @return True if the device was successfully initialized, otherwise false.
  */
 bool PCM9211::reset(bool hard)
@@ -134,9 +106,18 @@ bool PCM9211::reset(bool hard)
         delay(150);
     }
 
+    this->_initialized = false;
+
     return true;
 }
 
+/**
+ * @brief Set the operation of IRQ0 Pin
+ * @param mode Set the pinmux mode.
+ * @param polarity Polarity of the pn for error on irq reporting
+ * @param config Mask to define which event trigger this pin.
+ * @return Result status.
+ */
 int PCM9211::setIRQ0(uint8_t mode, uint8_t polarity, uint8_t config)
 {
     uint8_t errsel = 0;
@@ -192,6 +173,13 @@ int PCM9211::setIRQ0(uint8_t mode, uint8_t polarity, uint8_t config)
     return ret;
 }
 
+/**
+ * @brief Set the operation of IRQ1 Pin
+ * @param mode Set the pinmux mode.
+ * @param polarity Polarity of the pn for error on irq reporting
+ * @param config Mask to define which event trigger this pin.
+ * @return Result status.
+ */
 int PCM9211::setIRQ1(uint8_t mode, uint8_t polarity, uint8_t config)
 {
     uint8_t npcmsel = 0;
@@ -246,6 +234,11 @@ int PCM9211::setIRQ1(uint8_t mode, uint8_t polarity, uint8_t config)
     return ret;
 }
 
+/**
+ * @brief Get the status of IRQ0 Pin.
+ * @param value The pointer for the return value.
+ * @return Result status.
+ */
 int PCM9211::getIRQ0(uint8_t *value)
 {
     int ret = read8(PCM9211_INT0_OUT, value);
@@ -258,6 +251,11 @@ int PCM9211::getIRQ0(uint8_t *value)
     return ret;
 }
 
+/**
+ * @brief Get the status of IRQ1 Pin.
+ * @param value The pointer for the return value.
+ * @return Result status.
+ */
 int PCM9211::getIRQ1(uint8_t *value)
 {
     int ret = read8(PCM9211_INT1_OUT, value);
@@ -270,7 +268,12 @@ int PCM9211::getIRQ1(uint8_t *value)
     return ret;
 }
 
-// Configure MPO Groups
+/**
+ * @brief Configure MPO Groups.
+ * @param mpo0 The group of MPO0 pin.
+ * @param mpo1 The group of MPO1 pin.
+ * @return Result status.
+ */
 int PCM9211::mpoPinmux(uint8_t mpo0, uint8_t mpo1)
 {
     int ret = write8(PCM9211_MPO_1_0_FUNC,
@@ -284,7 +287,13 @@ int PCM9211::mpoPinmux(uint8_t mpo0, uint8_t mpo1)
     return ret;
 }
 
-// Configure MPIO Groups
+/**
+ * @brief Configure MPIO Groups.
+ * @param mpio_a The group of MPIO-A pin.
+ * @param mpio_b The group of MPIO-B pin.
+ * @param mpio_c The group of MPIO-C pin.
+ * @return Result status.
+ */
 int PCM9211::mpioPinmux(uint8_t mpio_a, uint8_t mpio_b, uint8_t mpio_c)
 {
     uint8_t values[4];
@@ -304,6 +313,12 @@ int PCM9211::mpioPinmux(uint8_t mpio_a, uint8_t mpio_b, uint8_t mpio_c)
     return ret;
 }
 
+/**
+ * @brief Configure Msster Clock Pin (MCO).
+ * @param enable Enable or disable the pin.
+ * @param divider The clock divider, source is sysclk.
+ * @return Result status.
+ */
 int PCM9211::masterClockOut(bool enable, uint8_t divider)
 {
     uint8_t value;
@@ -358,6 +373,12 @@ int PCM9211::masterClockOut(bool enable, uint8_t divider)
     return ret;
 }
 
+/**
+ * @brief Configure Secondary Clock Pin (XTI).
+ * @param enable Enable or disable the pin.
+ * @param divider The clock divider, source is sysclk.
+ * @return Result status.
+ */
 int PCM9211::secondaryXTIClock(unsigned int rate, unsigned int width)
 {
     unsigned int bck;
@@ -413,13 +434,30 @@ int PCM9211::secondaryXTIClock(unsigned int rate, unsigned int width)
     return ret;
 }
 
-bool PCM9211::irq()
+void PCM9211::setUpdateHandler(PCM9211CallbackFunction onUpdateFunction)
+{
+    _onUpdateFunction = onUpdateFunction;
+    _onUpdateFunctionWithSender = nullptr;
+    _senderPtr = nullptr;
+}
+
+void PCM9211::setUpdateHandler(PCM9211FunctionWithSender onUpdateFunctionWithSender, void *senderPtr)
+{
+    _onUpdateFunction = nullptr;
+    _onUpdateFunctionWithSender = onUpdateFunctionWithSender;
+    _senderPtr = senderPtr;
+    // for backwards compatibility, the default _senderPtr is "this", but you can't use "this" as a default argument
+    if (!senderPtr)
+        _senderPtr = this;
+}
+
+bool PCM9211::processIRQ()
 {
     uint8_t cause;
     int8_t rate;
     int8_t ret;
 
-    if (!this->isInitialized)
+    if (!this->_initialized)
     {
         return false;
     }
@@ -428,9 +466,16 @@ bool PCM9211::irq()
     if (ret)
     {
         Log.error(F("Failed to read int0 cause: %d\n"), ret);
-        return true;
+        return false;
     }
 
+    if (!cause)
+    {
+        return false;
+    }
+
+    Log.verbose(F("ERROR 0 detected: %x\n"), cause);
+fs:
     if (cause & PCM9211_INT0_MFSCHG0_MASK)
     {
         /* Interrupt is generated before the Fs calculation has
@@ -450,15 +495,6 @@ bool PCM9211::irq()
 
         this->_dirRate = rate;
         Log.verbose(F("DIR sampling rate changed to: %d\n"), rate);
-
-        // TODO - Event notify _dirRate
-
-        // if (priv->codec == NULL || pcm9211_get_rate_ctl(dev) == NULL)
-        //     goto preamble;
-
-        // snd_ctl_notify(priv->codec->component.card->snd_card,
-        //                SNDRV_CTL_EVENT_MASK_VALUE,
-        //                &pcm9211_get_rate_ctl(dev)->id);
     }
 
 preamble:
@@ -466,16 +502,6 @@ preamble:
     {
         if (this->_readBurstPreamble() < 0)
             goto npcm;
-
-        // TODO - Event notify _burst_preamble
-
-        // if (priv->codec == NULL ||
-        //     pcm9211_get_burst_preamble_ctl(dev) == NULL)
-        //     goto dts;
-
-        // snd_ctl_notify(priv->codec->component.card->snd_card,
-        //                SNDRV_CTL_EVENT_MASK_VALUE,
-        //                &pcm9211_get_burst_preamble_ctl(dev)->id);
     }
 
 npcm:
@@ -483,7 +509,11 @@ npcm:
     {
         /* PCM9211 does not generate an interrupt for NPCM0 1->0
          * transition, but continuously generates interrupts as long as
-         * NPCM0 is high, so use a timeout to clear
+         * NPCM0 is high.
+         *
+         * Use the callback function to call processNPCM() a timeout,
+         * if interrupt is received before the timeout expired and
+         * the flag is still set then reset the timeout counter.
          */
 
         if ((cause & PCM9211_INT0_MNPCM0_MASK) !=
@@ -495,15 +525,6 @@ npcm:
         this->_npcmState = (this->_npcmState &
                             ~PCM9211_INT0_MNPCM0_MASK) |
                            (cause & PCM9211_INT0_MNPCM0_MASK);
-
-        // TODO - Event notify _npcmState
-
-        // if (priv->codec == NULL || pcm9211_get_npcm_ctl(dev) == NULL)
-        //     goto dts;
-
-        // snd_ctl_notify(priv->codec->component.card->snd_card,
-        //                SNDRV_CTL_EVENT_MASK_VALUE,
-        //                &pcm9211_get_npcm_ctl(dev)->id);
     }
 
 dts:
@@ -513,21 +534,32 @@ dts:
                     (cause & PCM9211_INT0_MDTSCD0_MASK) ==
                         PCM9211_INT0_MDTSCD0_MASK);
         this->_npcmState |= PCM9211_INT0_MDTSCD0_MASK;
-
-        // TODO - Event notify DTS-CD
-
-        // if (priv->codec == NULL || pcm9211_get_dtscd_ctl(dev) == NULL)
-        //     return true;
-
-        // snd_ctl_notify(priv->codec->component.card->snd_card,
-        //                SNDRV_CTL_EVENT_MASK_VALUE,
-        //                &pcm9211_get_dtscd_ctl(dev)->id);
     }
 
-    return true;
+    if (_onUpdateFunction || _onUpdateFunctionWithSender)
+    {
+        Log.verbose(F("Notify PCM status changed.\n"));
+
+        if (_onUpdateFunction)
+        {
+            return _onUpdateFunction(
+                this->_npcmState & PCM9211_INT0_MNPCM0_MASK,
+                this->_npcmState & PCM9211_INT0_MDTSCD0_MASK,
+                this->_dirRate);
+        }
+        else if (_onUpdateFunctionWithSender)
+        {
+            return _onUpdateFunctionWithSender(_senderPtr,
+                                               this->_npcmState & PCM9211_INT0_MNPCM0_MASK,
+                                               this->_npcmState & PCM9211_INT0_MDTSCD0_MASK,
+                                               this->_dirRate);
+        }
+    }
+
+    return false;
 }
 
-bool PCM9211::process()
+bool PCM9211::processNPCM()
 {
     uint8_t oldState = this->_npcmState;
 
@@ -541,17 +573,18 @@ bool PCM9211::process()
     {
         if (_onUpdateFunction)
         {
-            _onUpdateFunction(
+            return _onUpdateFunction(
                 oldState & PCM9211_INT0_MNPCM0_MASK,
-                oldState & PCM9211_INT0_MDTSCD0_MASK);
+                oldState & PCM9211_INT0_MDTSCD0_MASK,
+                this->_dirRate);
         }
         else if (_onUpdateFunctionWithSender)
         {
-            _onUpdateFunctionWithSender(_senderPtr,
-                                        oldState & PCM9211_INT0_MNPCM0_MASK,
-                                        oldState & PCM9211_INT0_MDTSCD0_MASK);
+            return _onUpdateFunctionWithSender(_senderPtr,
+                                               oldState & PCM9211_INT0_MNPCM0_MASK,
+                                               oldState & PCM9211_INT0_MDTSCD0_MASK,
+                                               this->_dirRate);
         }
-        return true;
     }
 
     return false;
@@ -1298,6 +1331,7 @@ int PCM9211::writeMpio(uint8_t port, uint8_t value)
 int PCM9211::_init(uint32_t rate, uint8_t format, uint8_t mpio_a, uint8_t mpio_b, uint8_t mpio_c)
 {
     int ret;
+    uint8_t value;
 
     if (this->sysclk > PCM9211_MAX_SYSCLK)
     {
@@ -1319,20 +1353,30 @@ int PCM9211::_init(uint32_t rate, uint8_t format, uint8_t mpio_a, uint8_t mpio_b
     if (this->_irq0Pin > 0)
     {
         pinMode(_irq0Pin, INPUT_PULLUP);
-        // digitalWrite(_irq0Pin, HIGH);
 
-        if (this->isrCB != nullptr)
+        ret = digitalPinToInterrupt(_irq0Pin);
+        if (ret == NOT_AN_INTERRUPT)
         {
-
-            ret = digitalPinToInterrupt(_irq0Pin);
-            if (ret == NOT_AN_INTERRUPT)
-            {
-                Log.error(F("Failed to request irq: %d\n"), ret);
-                return -EINVAL;
-            }
-            // Attach IRQ to a static method here, then pass evcent to callback
-            attachInterrupt(ret, this->isrCB, _irq0Polarity ? RISING : FALLING);
+            Log.error(F("Failed to request irq: %d\n"), ret);
+            return -EINVAL;
         }
+
+#if defined(ARDUINO_ARCH_MEGAAVR) || defined(ARDUINO_ARCH_SAMD)
+        // Attach IRQ to a static method here, then pass event to callback
+        attachInterruptParam(_irq0Pin, pcm9211InterruptHandler, this->_irq0Polarity ? RISING : FALLING, this);
+        this->_irqAttached = true;
+
+#elif defined(ARDUINO_ARCH_ESP8266) || defined(ARDUINO_ARCH_ESP32) || defined(ARDUINO_ARCH_STM32)
+        attachInterrupt(_irq0Pin, std::bind(&PCM9211::processIRQ, this), this->_irq0Polarity ? RISING : FALLING);
+        this->_irqAttached = true;
+#else
+#warning "Usupported platform, you have to manually attach the interrupt"
+#if defined(ARDUINO_ARCH_AVR)
+#warning "See: https://github.com/arduino/ArduinoCore-avr/issues/85"
+#elif defined(ARDUINO_ARCH_SAMD)
+#warning "See: https://github.com/arduino/ArduinoCore-samd/pull/667"
+#endif
+#endif
 
         /* Set interrupt to use positive polarity */
         ret = updateRegister(PCM9211_INT_POLARITY,
@@ -1411,13 +1455,14 @@ int PCM9211::_init(uint32_t rate, uint8_t format, uint8_t mpio_a, uint8_t mpio_b
     }
 
     /* Read initial sampling rate and npcm state */
-    // priv->dir_rate = pcm9211_dir_rate(dev);
-    // ret = read8(PCM9211_INT0_OUT, &cause);
-    // if (ret) {
-    //     //dev_err(dev, "Failed to read int0 cause: %d\n", ret);
-    //     return false;
-    // }
-    // priv->npcm_state = cause;
+    this->_dirRate = this->_readDirRate();
+    ret = read8(PCM9211_INT0_OUT, &value);
+    if (ret)
+    {
+        Log.error(F("Failed to read int0 cause: %d\n"), ret);
+        return ret;
+    }
+    this->_npcmState = value;
 
     return ret;
 }
@@ -1600,7 +1645,7 @@ int PCM9211::_readDirRate()
         return 0;
     }
 
-    return biphase_rates[(val & PCM9211_BIPHASE_SFSOUT_MASK) >> PCM9211_BIPHASE_SFSOUT_SHIFT];
+    return pcm_biphase_rates[(val & PCM9211_BIPHASE_SFSOUT_MASK) >> PCM9211_BIPHASE_SFSOUT_SHIFT];
 }
 
 int PCM9211::_readDirLocked()
@@ -1689,56 +1734,3 @@ int PCM9211::readArray(uint8_t reg, uint8_t *buffer, size_t length)
     bool success = i2c_dev->write_then_read(&reg, 1, buffer, length, true);
     return success ? 0 : -EIO;
 }
-
-// #define pcm9211_dir_npcm_kctl_info snd_ctl_boolean_mono_info
-// #define pcm9211_dir_npcm_kctl pcm9211_int0_kctl
-
-// #define pcm9211_dir_dtscd_kctl_info snd_ctl_boolean_mono_info
-// #define pcm9211_dir_dtscd_kctl pcm9211_int0_kctl
-
-// static int pcm9211_int0_kctl(struct snd_kcontrol *kcontrol,
-//         struct snd_ctl_elem_value *ucontrol)
-// {
-//     struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
-//     struct pcm9211_priv *priv = snd_soc_component_get_drvdata(component);
-//     u8 mask = kcontrol->private_value & 0xff;
-//     struct device *dev = priv->dev;
-//     unsigned int cause;
-//     int ret;
-
-//     /* If interrupt line is not connected read the last interrupt state */
-//     if (!priv->int0) {
-//         ret = regmap_read(priv->regmap, PCM9211_INT0_OUT, &cause);
-//         if (ret) {
-//             dev_err(dev, "Failed to read int0 cause: %d\n", ret);
-//             return IRQ_HANDLED;
-//         }
-//         priv->npcm_state = cause & (PCM9211_INT0_MNPCM0_MASK |
-//                 PCM9211_INT0_MDTSCD0_MASK);
-//     }
-
-//     ucontrol->value.integer.value[0] = (priv->npcm_state & mask) == mask;
-
-//     return 0;
-// }
-
-// static int pcm9211_dir_preamble_kctl(struct snd_kcontrol *kcontrol,
-//         struct snd_ctl_elem_value *ucontrol)
-// {
-//     struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
-//     struct pcm9211_priv *priv = snd_soc_component_get_drvdata(component);
-//     struct device *dev = priv->dev;
-
-//     /* If we have an interrupt connected preamble is up-to-date */
-//     if (!priv->int0)
-//         priv->dir_rate = pcm9211_read_burst_preamble(dev);
-
-//     memcpy(ucontrol->value.bytes.data, priv->burst_preamble, 4);
-
-//     return 0;
-// }
-
-// /* Simple Controls */
-// static const DECLARE_TLV_DB_SCALE(pcm9211_adc_tlv, -10050, 50, 1);
-// static const char *const pcm9211_main_outputs[] = { "AUTO", "DIR", "ADC",
-//     "AUXIN0", "AUXIN1", "AUXIN2" };
