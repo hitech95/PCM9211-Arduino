@@ -1462,7 +1462,7 @@ int PCM9211::_init(uint32_t rate, uint8_t format, uint8_t mpio_a, uint8_t mpio_b
     }
 
     /* Read initial sampling rate and npcm state */
-    this->_dirRate = this->_readDirRate();
+    this->getDirRate(true);
     ret = read8(PCM9211_INT0_OUT, &value);
     if (ret)
     {
