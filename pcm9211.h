@@ -269,7 +269,10 @@ protected:
     bool _initialized;
     bool _irqAttached;
 
+    // DIR
     uint8_t _dirFormat;
+    uint32_t _dirRate;
+
     // ADC
     uint8_t _adcMode;
     uint8_t _adcFormat;
