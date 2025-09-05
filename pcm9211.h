@@ -236,7 +236,7 @@ public:
 
 private:
     int _init(uint32_t rate, uint8_t format, uint8_t mpio_a, uint8_t mpio_b, uint8_t mpio_c);
-    int _adcClockConfig(uint32_t adcRate);
+    int _adcClockConfig(uint8_t adcMode, uint32_t adcRate);
     int _setFormat(uint8_t adcFormat, uint8_t dtiFormat);
 
     // TODO RATE IS 32bit
@@ -270,10 +270,10 @@ protected:
     bool _irqAttached;
 
     uint8_t _dirFormat;
+    // ADC
+    uint8_t _adcMode;
     uint8_t _adcFormat;
-
     uint32_t _adcRate;
-    uint32_t _dirRate;
 
     uint8_t _burstPreamble[4];
     uint8_t _npcmState;

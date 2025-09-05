@@ -758,7 +758,19 @@ int PCM9211::adcMode(uint8_t mode, uint8_t threshold)
         break;
 
     default:
-        break;
+        Log.error(F("ADC mode %d unsupported.\n"), mode);
+        return -EINVAL;
+    }
+
+
+    // Setup ADC Mode: slave, 512fs, 256fs 
+    this->_adcMode = mode;
+    ret = updateRegister(PCM9211_ADC_CTRL2,
+                         PCM9211_ADIFMD_MASK, adifmd << PCM9211_ADIFMD_SHIFT);
+    if (ret)
+    {
+        Log.error(F("Failed to configure ADIFMD: %d\n"), ret);
+        return ret;
     }
 
     switch (threshold)
@@ -778,17 +790,8 @@ int PCM9211::adcMode(uint8_t mode, uint8_t threshold)
         break;
     }
 
-    // Setup slave, 512fs, 256fs
-    ret = updateRegister(PCM9211_ADC_CTRL2,
-                         PCM9211_ADIFMD_MASK, adifmd << PCM9211_ADIFMD_SHIFT);
-    if (ret)
-    {
-        Log.error(F("Failed to configure ADIFMD: %d\n"), ret);
-        return ret;
-    }
-
     ret = updateRegister(PCM9211_INT_POLARITY,
-                         PCM9211_ADLVLTH_MASK, adifmd << PCM9211_ADLVLTH_SHIFT);
+                         PCM9211_ADLVLTH_MASK, adlvlth << PCM9211_ADLVLTH_SHIFT);
     if (ret)
     {
         Log.error(F("Failed to configure ADLVLTH: %d\n"), ret);
@@ -812,7 +815,7 @@ int PCM9211::setADCFormat(uint32_t rate, uint8_t format)
     this->_adcRate = rate;
     this->_adcFormat = format;
 
-    ret = this->_adcClockConfig(this->_adcRate);
+    ret = this->_adcClockConfig(this->_adcMode, this->_adcRate);
     if (ret)
     {
         Log.error(F("Failed to write ADC CLK dividers: %d\n"), ret);
@@ -1424,17 +1427,20 @@ int PCM9211::_init(uint32_t rate, uint8_t format, uint8_t mpio_a, uint8_t mpio_b
     }
 
     // ADC Clocks and rates
+    this->_adcMode = PCM9211_ADC_SLAVE;
     this->_adcRate = rate;
     this->_adcFormat = format;
     this->_dirFormat = format;
 
-    ret = _adcClockConfig(this->_adcRate);
+    //  Configure ADC Clocks
+    ret = _adcClockConfig(this->_adcMode, this->_adcRate);
     if (ret)
     {
         Log.error(F("Failed to setup XTI dividers for ADC: %d\n"), ret);
         return ret;
     }
 
+    // Configure DIR and ADC Format
     ret = _setFormat(this->_adcFormat, this->_dirFormat);
     if (ret)
     {
@@ -1467,28 +1473,26 @@ int PCM9211::_init(uint32_t rate, uint8_t format, uint8_t mpio_a, uint8_t mpio_b
     return ret;
 }
 
-int PCM9211::_adcClockConfig(uint32_t adcRate)
+int PCM9211::_adcClockConfig(uint8_t adcMode, uint32_t adcRate)
 {
-    // PCM is a 24 bit data but 32-bit width
-    // BCLK is always 64 * FS == 32 bit/channel
-    uint32_t sclk = 1;
-    uint32_t bck = adcRate * 64;
-    uint16_t ratio;
-
-    uint8_t adifmd = 1;
-    size_t i;
-
     int ret = 0;
 
-    switch (adcRate)
+    uint32_t sclk = 0;
+    uint16_t ratio;
+    size_t i;
+
+    switch (adcMode)
     {
-    case 48000:
-        sclk = 12288000;
-        adifmd = PCM9211_ADIFMD_MASTER_512;
+    case PCM9211_ADC_MASTER_512:
+        sclk = 512 * adcRate;
         break;
-    case 96000:
-        sclk = 24576000;
-        adifmd = PCM9211_ADIFMD_MASTER_256;
+    case PCM9211_ADC_MASTER_256:
+        sclk = 256 * adcRate;
+        break;
+    case PCM9211_ADC_SLAVE_EXTERNAL:
+        // TODO - find a way to specify sysclk for external ADC
+    case PCM9211_ADC_SLAVE:
+        sclk = this->sysclk;
         break;
     default:
         Log.error(F("Rate %d unsupported.\n"), adcRate);
@@ -1516,7 +1520,8 @@ int PCM9211::_adcClockConfig(uint32_t adcRate)
     }
 
     /* Bitclock setup */
-    ratio = this->sysclk / bck;
+    // BCLK is always 64 * FS
+    ratio = this->sysclk / (64 * adcRate);
     for (i = 0; i < PCM9211_NUM_BCK_RATIOS; i++)
     {
         if (pcm9211_bck_ratios[i] == ratio)
