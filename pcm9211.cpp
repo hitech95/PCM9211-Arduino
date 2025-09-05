@@ -1336,7 +1336,7 @@ int PCM9211::_init(uint32_t rate, uint8_t format, uint8_t mpio_a, uint8_t mpio_b
 {
     int ret;
     uint8_t value;
-
+    
     if (this->sysclk > PCM9211_MAX_SYSCLK)
     {
         Log.error(F("XTI clock rate (%lu) exceeds supported max %u\n"),
@@ -1346,16 +1346,20 @@ int PCM9211::_init(uint32_t rate, uint8_t format, uint8_t mpio_a, uint8_t mpio_b
 
     if (this->_rstPin > 0)
     {
+        Log.verbose(F("Set RST pin, specified (%d)\n"), this->_rstPin);
+
         pinMode(_rstPin, OUTPUT);
         digitalWrite(_rstPin, HIGH);
     }
 
-    // Software reset _rstPin might be shared!
-    this->reset(false);
+    // We might have a shared reset, be aware!
+    reset(true);
 
     // IRQ
     if (this->_irq0Pin > 0)
     {
+        Log.verbose(F("Set IRQ0 pin, specified (%d)\n"), this->_irq0Pin);
+
         pinMode(_irq0Pin, INPUT_PULLUP);
 
         ret = digitalPinToInterrupt(_irq0Pin);
