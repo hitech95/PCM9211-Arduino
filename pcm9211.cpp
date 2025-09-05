@@ -9,6 +9,7 @@
  * under the terms and conditions of the GNU General Public License,
  * version 2, as published by the Free Software Foundation.
  */
+#include "errno.h"
 #include "pcm9211.h"
 
 /*
